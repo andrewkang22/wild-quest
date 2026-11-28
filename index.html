@@ -1048,16 +1048,16 @@
   /* ================= difficulty ================= */
   const DIFFS = {
     amble: { label:'AMBLE', priceMult:0.85, bonus:12, feed:19, meatChance:0.29,
-      dropMin:6000, dropMax:11000, hungerRun:0.06, hungerIdle:0.035, ration:1, dmg:0.8, pace:1.35,
+      dropMin:6000, dropMax:11000, hungerRun:0.014, hungerIdle:0.008, ration:1, dmg:0.8, pace:1.35,
       note:'an easy road, but not a free one. food turns up often and gear comes cheap.' },
     trek: { label:'TREK', priceMult:1, bonus:10, feed:15, meatChance:0.25,
-      dropMin:7500, dropMax:13500, hungerRun:0.085, hungerIdle:0.0525, ration:1, dmg:1, pace:1,
+      dropMin:7500, dropMax:13500, hungerRun:0.02, hungerIdle:0.012, ration:1, dmg:1, pace:1,
       note:'the intended balance. riding just about covers her appetite. standing still never does.' },
     pilgrimage: { label:'PILGRIMAGE', priceMult:1.35, bonus:8, feed:12, meatChance:0.21,
-      dropMin:9000, dropMax:15500, hungerRun:0.12, hungerIdle:0.075, ration:1, dmg:1.3, pace:0.85,
+      dropMin:9000, dropMax:15500, hungerRun:0.028, hungerIdle:0.017, ration:1, dmg:1.3, pace:0.85,
       note:'long, thin days. the horse is a real goal and every finished errand counts.' },
     exile: { label:'EXILE', priceMult:1.8, bonus:6, feed:10, meatChance:0.17,
-      dropMin:10500, dropMax:18000, hungerRun:0.16, hungerIdle:0.10, ration:2, dmg:1.7, pace:0.7,
+      dropMin:10500, dropMax:18000, hungerRun:0.038, hungerIdle:0.023, ration:2, dmg:1.7, pace:0.7,
       note:'always a little hungry, always a little bled. the west does not want you to arrive.' }
   };
 
@@ -1302,8 +1302,8 @@
         if(!CHECKIN_CHOICES.includes(S.checkMins)){ S.checkMins=30; S.checkDue=0; }
         // a check-in left open when the tab closed has no card to answer on reload; coming back counts as the answer
         if(S.checkPending){ S.checkPending=false; S.checkDue=0; }
-        const away = clamp((Date.now()-(p.lastTick||Date.now()))/1000,0,40*60);
-        S.hunger = clamp(S.hunger - away*D().hungerIdle,0,100);
+        S.lastTick = Date.now();
+        applyAway((Date.now()-(p.lastTick||Date.now()))/1000);
       }
     } catch(e){}
     loaded=true;
@@ -1371,6 +1371,18 @@
   }
   function heal(a){ S.hp=clamp(S.hp+a,0,100); paintHud(); }
 
+  /* Time spent away (tab closed, laptop asleep) costs a little appetite and
+     nothing else: at most 10 hunger, and never takes you below 40. */
+  function applyAway(sec){
+    if(!(sec>0)) return;
+    const loss=Math.min(10, sec*D().hungerIdle);
+    if(S.hunger>40) S.hunger=Math.max(40, S.hunger-loss);
+  }
+  /* Eat from the bag before it hurts. Below 40 hunger, one strip at a time. */
+  function autoEat(){
+    while(S.hunger<40 && S.meat>=1){ S.meat-=1; S.hunger=clamp(S.hunger+D().feed,0,100); }
+  }
+
   /* ================= popups ================= */
   function popup(html,big,bad){
     if(onStartScreen()) return;
@@ -1419,9 +1431,15 @@
   let lastFrame=Date.now();
   setInterval(()=>{
     if(!loaded||!S.made||S.ending) return;
-    const now=Date.now(), dt=(now-lastFrame)/1000;
+    const now=Date.now(), gap=(now-lastFrame)/1000;
     lastFrame=now;
     if(paused||encOpen||onStartScreen()) return;
+    /* Background tabs tick about once a minute, which is real riding time.
+       Anything much longer is a sleeping laptop: treat it as time away instead
+       of dumping hours of hunger and bleeding into a single tick. */
+    if(!(gap>0)) return;                       // clock moved backwards
+    if(gap>90){ applyAway(gap); paintHud(); return; }
+    const dt=gap;
 
     const d=D(), L=land();
     const running=S.camp?[]:S.todos.filter(t=>t.state==='running');
@@ -1431,6 +1449,7 @@
     S.appetite+=(S.appetiteTarget-S.appetite)*Math.min(1,dt/6);
     const curse=S.traits.cursed?1.25:1;
     S.hunger=clamp(S.hunger-(running.length?d.hungerRun:d.hungerIdle)*S.appetite*curse*dt,0,100);
+    autoEat();
 
     // starvation and climate bleed
     let bleed=0;
@@ -1658,7 +1677,7 @@
     get encOpen(){return encOpen;}, set encOpen(v){encOpen=v;},
     get paused(){return paused;}, set paused(v){paused=v;},
     get boss(){return boss;}, set boss(v){boss=v;},
-    setState(n){ S=n; }, onStartScreen, uid, item, lootLabel, renderEarned, catFind, fresh, KEY, load, WEIGHTS, W, CHECKIN_CHOICES,
+    setState(n){ S=n; }, onStartScreen, applyAway, autoEat, uid, item, lootLabel, renderEarned, catFind, fresh, KEY, load, WEIGHTS, W, CHECKIN_CHOICES,
     els:{listEl,inputEl,countEl,clearBtn,fieldEl,statusEl,shopEl,shopListEl,settingsEl,encEl,setupEl,endEl,
          meatChip,coinChip,hpChip,feedBtn,purseEl}
   };
@@ -2139,7 +2158,7 @@
       const nw = document.createElement('button');
       nw.className = 'btn ghost';
       nw.textContent = 'NEW RIDER';
-      nw.addEventListener('click', () => { setupStep = 0; els.titleEl.classList.remove('open'); openSetup(); });
+      nw.addEventListener('click', () => { newRider = true; setupStep = 0; els.titleEl.classList.remove('open'); openSetup(); });
       acts.appendChild(nw);
     }
     els.titleEl.classList.add('open');
@@ -2147,6 +2166,7 @@
   }
 
   let setupStep = 0;
+  let newRider = false;   // set by NEW RIDER on the title: rideOut builds a fresh run
   const STEP_HEADS = ['WHAT DO THEY CALL YOU', 'WHO RIDES', 'HOW HARD A ROAD'];
 
   function openSetup() {
@@ -2224,6 +2244,23 @@
   }
 
   async function rideOut() {
+    if (newRider) {
+      newRider = false;
+      /* Same as riding out again after an ending: the person keeps their
+         settings, lifetime stats, log and unfinished errands; the rider starts
+         over at mile zero, fed and whole. */
+      const keep = { name:S.name, gender:S.gender, diff:S.diff, theme:S.theme,
+                     weight:S.weight, checkMins:S.checkMins, sfx:S.sfx,
+                     log:S.log, stats:S.stats,
+                     todos:S.todos.filter(t=>t.state!=='done') };
+      const n = G.fresh();
+      Object.assign(n, keep);
+      n.stats.trails = (n.stats.trails||1)+1;
+      n.todos.forEach(t => { t.state='todo'; t.loot={meat:0,coins:0}; t.bonusPaid=0; t.focusMs=0; t.nextDrop=0; });
+      G.setState(n); S = n; window.WQG.S = n;
+      G.closeAllPanels && G.closeAllPanels();
+      paintLand();
+    }
     S.made = true;
     G.log('Rode out of the trailhead as ' + S.name + '. ' + D().label + '.', true);
     els.setupEl.classList.remove('open');
