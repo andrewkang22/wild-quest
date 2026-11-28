@@ -1048,16 +1048,16 @@
   /* ================= difficulty ================= */
   const DIFFS = {
     amble: { label:'AMBLE', priceMult:0.85, bonus:12, feed:19, meatChance:0.29,
-      dropMin:6000, dropMax:11000, hungerRun:0.24, hungerIdle:0.14, ration:1, dmg:0.8, pace:1.35,
+      dropMin:6000, dropMax:11000, hungerRun:0.06, hungerIdle:0.035, ration:1, dmg:0.8, pace:1.35,
       note:'an easy road, but not a free one. food turns up often and gear comes cheap.' },
     trek: { label:'TREK', priceMult:1, bonus:10, feed:15, meatChance:0.25,
-      dropMin:7500, dropMax:13500, hungerRun:0.34, hungerIdle:0.21, ration:1, dmg:1, pace:1,
+      dropMin:7500, dropMax:13500, hungerRun:0.085, hungerIdle:0.0525, ration:1, dmg:1, pace:1,
       note:'the intended balance. riding just about covers her appetite. standing still never does.' },
     pilgrimage: { label:'PILGRIMAGE', priceMult:1.35, bonus:8, feed:12, meatChance:0.21,
-      dropMin:9000, dropMax:15500, hungerRun:0.48, hungerIdle:0.30, ration:1, dmg:1.3, pace:0.85,
+      dropMin:9000, dropMax:15500, hungerRun:0.12, hungerIdle:0.075, ration:1, dmg:1.3, pace:0.85,
       note:'long, thin days. the horse is a real goal and every finished errand counts.' },
     exile: { label:'EXILE', priceMult:1.8, bonus:6, feed:10, meatChance:0.17,
-      dropMin:10500, dropMax:18000, hungerRun:0.64, hungerIdle:0.40, ration:2, dmg:1.7, pace:0.7,
+      dropMin:10500, dropMax:18000, hungerRun:0.16, hungerIdle:0.10, ration:2, dmg:1.7, pace:0.7,
       note:'always a little hungry, always a little bled. the west does not want you to arrive.' }
   };
 
@@ -1118,7 +1118,7 @@
     long:   { key:'long',   label:'LONG',   mins:50, pay:5.5,  miles:'a long haul' }
   };
   const W = t => WEIGHTS[t && t.weight] || WEIGHTS.medium;
-  const CHECKIN_CHOICES = [3,5,10,0];
+  const CHECKIN_CHOICES = [15,30,60,0];
 
   const LANDS = [
     { name:'SPRING MEADOW',    tint:'rgba(120,190,110,.13)', weather:'w-petal', drops:9 },
@@ -1195,7 +1195,7 @@
            vampireSlain:false,outlawMet:false,outlawBeaten:false,skinwalkerSlain:false,
            tamedHorse:false,gamblerKilled:false},
     diff:'trek', theme:'navy', land:0, miles:0, sandstorm:false, done:0,
-    weight:'medium', checkMins:5, sfx:true, checkDue:0, checkPending:false,
+    weight:'medium', checkMins:30, sfx:true, checkDue:0, checkPending:false,
     log:[], stats:{ focusMs:0, short:0, medium:0, long:0, coinsEarned:0, coinsSpent:0,
                     encounters:0, kills:0, deaths:0, trails:1, milesTotal:0,
                     fights:0, dodges:0, fled:0, towns:0, hunts:0, steps:0 },
@@ -1206,6 +1206,10 @@
   });
   let S = fresh();
   let loaded=false, encOpen=false, paused=false, boss=null;
+  /* The title and setup screens sit over the trail. While either is up the
+     world holds still, so no check-in, encounter, camp or loot can open
+     underneath it or on top of it. */
+  const onStartScreen = () => ['title','setup'].some(id => { const el=document.getElementById(id); return !!el && el.classList.contains('open'); });
 
   const $ = id => document.getElementById(id);
   const listEl=$('list'), inputEl=$('new-task'), countEl=$('count'), clearBtn=$('clear-completed');
@@ -1294,6 +1298,10 @@
           diff: DIFFS[p.diff]?p.diff:'trek',
           theme: THEMES.some(t=>t.key===p.theme)?p.theme:'navy'
         });
+        // check-ins used to come every 3-10 minutes; saves on those settings move to the new default
+        if(!CHECKIN_CHOICES.includes(S.checkMins)){ S.checkMins=30; S.checkDue=0; }
+        // a check-in left open when the tab closed has no card to answer on reload; coming back counts as the answer
+        if(S.checkPending){ S.checkPending=false; S.checkDue=0; }
         const away = clamp((Date.now()-(p.lastTick||Date.now()))/1000,0,40*60);
         S.hunger = clamp(S.hunger - away*D().hungerIdle,0,100);
       }
@@ -1365,6 +1373,7 @@
 
   /* ================= popups ================= */
   function popup(html,big,bad){
+    if(onStartScreen()) return;
     const el=document.createElement('div');
     el.className='loot'+(big?' big':'')+(bad?' bad':'');
     el.innerHTML=html;
@@ -1412,7 +1421,7 @@
     if(!loaded||!S.made||S.ending) return;
     const now=Date.now(), dt=(now-lastFrame)/1000;
     lastFrame=now;
-    if(paused||encOpen) return;
+    if(paused||encOpen||onStartScreen()) return;
 
     const d=D(), L=land();
     const running=S.camp?[]:S.todos.filter(t=>t.state==='running');
@@ -1649,7 +1658,7 @@
     get encOpen(){return encOpen;}, set encOpen(v){encOpen=v;},
     get paused(){return paused;}, set paused(v){paused=v;},
     get boss(){return boss;}, set boss(v){boss=v;},
-    setState(n){ S=n; }, uid, item, lootLabel, renderEarned, catFind, fresh, KEY, load, WEIGHTS, W, CHECKIN_CHOICES,
+    setState(n){ S=n; }, onStartScreen, uid, item, lootLabel, renderEarned, catFind, fresh, KEY, load, WEIGHTS, W, CHECKIN_CHOICES,
     els:{listEl,inputEl,countEl,clearBtn,fieldEl,statusEl,shopEl,shopListEl,settingsEl,encEl,setupEl,endEl,
          meatChip,coinChip,hpChip,feedBtn,purseEl}
   };
@@ -2112,6 +2121,7 @@
 
   /* ================= title + setup ================= */
   function openTitle() {
+    S = window.WQG.S;   // load() calls this before its .then() refreshes S, so read the loaded save directly
     const r = $('title-runner');
     if (r && !r.innerHTML) r.innerHTML = $('runner').innerHTML;
     const acts = $('title-acts');
@@ -4744,7 +4754,7 @@
     const s = S();
     G.sfx('check');
     G.showCard(A.prairie || '', 'BISCUIT IS BACK',
-      'Five minutes gone. Biscuit, the Prairie Dog is stood up on the mound at the edge of the firelight, ' +
+      'Fifteen minutes gone. Biscuit, the Prairie Dog is stood up on the mound at the edge of the firelight, ' +
       'paws together, whistling at you. The road is still there. Ready to move?', [
       { label: 'Back on the trail', hint: 'BREAK CAMP AND RIDE', run: async () => {
           G.closeCard(); await breakCamp(); render(); } },
@@ -4778,9 +4788,10 @@
     const s = S();
     paintRailCamp();
     if (!s.camp || !s.made || s.ending || G.paused) return;
+    if (G.onStartScreen()) { if (s.campStart) s.campStart += 1000; return; }   // the break clock waits too
     if (s.hp < 100) s.hp = clamp(s.hp + 4, 0, 100);
-    // a real break is five minutes; after that he sits up and asks
-    if (!s.campNudged && s.campStart && Date.now() - s.campStart > 5 * 60000
+    // a real break is fifteen minutes; after that he sits up and asks
+    if (!s.campNudged && s.campStart && Date.now() - s.campStart > 15 * 60000
         && !G.encOpen && !(G.combatOpen && G.combatOpen())) {
       s.campNudged = true;
       nudgeBack();
@@ -4811,14 +4822,14 @@
     });
   };
 
-  /* Sitting doing nothing on the trail is how you starve. After a minute with
+  /* Sitting doing nothing on the trail is how you starve. After five minutes with
      no errand under way, the player makes camp automatically — health holds
      and the fire is lit until they pick something up again. */
-  const IDLE_MS = 60000;
+  const IDLE_MS = 5 * 60000;
   let idleSince = Date.now();
   setInterval(() => {
     const s = S();
-    if (!s.made || s.ending || G.paused) { idleSince = Date.now(); return; }
+    if (!s.made || s.ending || G.paused || G.onStartScreen()) { idleSince = Date.now(); return; }
     const busy = s.camp || G.encOpen || (G.combatOpen && G.combatOpen())
               || s.checkPending || s.todos.some(t => t.state === 'running');
     if (busy) { idleSince = Date.now(); return; }
